@@ -2,7 +2,7 @@
 // Alle funktioner tager data ind som argumenter, så de kan testes (se tests/).
 
 import { ACT, LV } from "../supabase/functions/_shared/catalog.js";
-import { addDays, daysBetween, weekday, withDefaults, EXERCISES } from "../supabase/functions/_shared/calendar.js";
+import { addDays, daysBetween, weekProgress } from "../supabase/functions/_shared/calendar.js";
 
 const MIN = 60000;
 export const GOAL = 30;
@@ -58,37 +58,13 @@ export function foodStats(entries, proteinDays, today) {
 }
 
 // ------------------------------------------------------------
-// Træning: hvor mange gange planen er overholdt de sidste 7 dage
+// Træning: ugemål (se weekProgress i calendar.js)
 // ------------------------------------------------------------
 
+/** Status for denne uges træning: st = "ok" (på planen) eller "bad" (bagud). */
 export function trainStats(settings, log, today) {
-  const s = withDefaults(settings);
-  const byKey = new Map(log.map((l) => [l.day + "|" + l.exercise, l.done]));
-  let planned = 0, done = 0;
-  const grid = {};
-  for (const ex of Object.keys(EXERCISES)) grid[ex] = [];
-  for (let o = 6; o >= 0; o--) {
-    const day = addDays(today, -o);
-    const wd = weekday(day);
-    for (const ex of Object.keys(EXERCISES)) {
-      const isPlanned = (s.trainingPlan[ex] || []).includes(wd);
-      const k = day + "|" + ex;
-      const answered = byKey.has(k);
-      let state = "none";
-      if (isPlanned) {
-        if (byKey.get(k) === true) state = "done";
-        else if (o === 0 && !answered) state = "pend";
-        else state = "miss";
-      }
-      grid[ex].push({ day, state });
-      if (!isPlanned) continue;
-      if (o === 0 && !answered) continue; // i dag tæller først, når den er besvaret
-      planned++;
-      if (byKey.get(k) === true) done++;
-    }
-  }
-  const pct = planned ? Math.round((done / planned) * 100) : 100;
-  return { planned, done, pct, st: pct > 80 ? "ok" : pct > 50 ? "warn" : "bad", grid };
+  const p = weekProgress(settings, log, today);
+  return { ...p, st: p.behind.length ? "bad" : "ok" };
 }
 
 // ------------------------------------------------------------
@@ -170,7 +146,7 @@ export function energyGuess(active, acts, hints, todayKey, now = Date.now()) {
     return { t: txt, s: `${a.l} i ${dur(el)}. ${tip}`, level: est };
   }
   if (!lastToday) return { t: last ? LV[base] : "Ingen data endnu", s: "Ingen registreringer endnu i dag.", level: base };
-  return { t: LV[base], s: `Seneste vurdering kl. ${hm(lastToday.ended_at)} efter ${(ACT[lastToday.type]?.l || "").toLowerCase()}.`, level: base };
+  return { t: LV[base], s: lastToday.type === "vaagne" ? `Vurdering ved opvågning kl. ${hm(lastToday.ended_at)}.` : `Seneste vurdering kl. ${hm(lastToday.ended_at)} efter ${(ACT[lastToday.type]?.l || "").toLowerCase()}.`, level: base };
 }
 
 export function dayKeyLocal(d = new Date()) {

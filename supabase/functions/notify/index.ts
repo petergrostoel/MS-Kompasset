@@ -12,7 +12,7 @@
 // SUPABASE_URL og SUPABASE_SERVICE_ROLE_KEY sætter Supabase selv.
 
 import { planNotifications } from "../_shared/plan.js";
-import { trainingFor, withDefaults, localParts, addDays } from "../_shared/calendar.js";
+import { trainingStillDue, withDefaults, localParts, addDays } from "../_shared/calendar.js";
 import { sendPush } from "../_shared/webpush.js";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -58,7 +58,7 @@ async function run(now: Date) {
     get("push_subscriptions?select=endpoint,user_id,p256dh,auth"),
     get(`reminders?select=user_id,kind,day,status,next_at,sent_count&day=gte.${from}`),
     get("activities?select=id,household_id,type,started_at,next_check_at,next_hint_at&ended_at=is.null"),
-    get(`training_log?select=household_id,day,exercise&day=gte.${from}`),
+    get(`training_log?select=household_id,day,exercise,done&done=eq.true&day=gte.${addDays(utcToday, -8)}`),
     get(`day_reviews?select=household_id,day,mood&day=gte.${from}`),
     get(`notes?select=user_id,day&day=gte.${from}`),
   ]);
@@ -68,9 +68,9 @@ async function run(now: Date) {
   for (const h of households as Row[]) {
     const s = withDefaults(h.settings);
     const today = localParts(now, s.tz).day;
-    const planned = trainingFor(today, s);
-    const answered = new Set((trainingLog as Row[]).filter((t) => t.household_id === h.id && t.day === today).map((t) => t.exercise));
-    if (planned.length && planned.every((ex: string) => answered.has(ex))) done.training.add(`${h.id}|${today}`);
+    // Træning: ingen påmindelse, hvis hun allerede har trænet nok i ugen til og med i dag.
+    const log = (trainingLog as Row[]).filter((t) => t.household_id === h.id);
+    if (!trainingStillDue(h.settings, log, today).length) done.training.add(`${h.id}|${today}`);
   }
   for (const r of reviews as Row[]) if (r.mood) done.day_review.add(`${r.household_id}|${r.day}`);
   for (const n of notes as Row[]) done.worry.add(`${n.user_id}|${n.day}`);
