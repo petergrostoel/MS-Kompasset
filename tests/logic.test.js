@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   holidayName, isRestDay, fixedPausesFor, remindersFor, zonedTime, localParts, addDays, weekday,
+  trainingStillDue, weekStart, exerciseType,
 } from "../supabase/functions/_shared/calendar.js";
 import { foodStats, trainStats, predictMinutes, energyGuess, insights } from "../js/logic.js";
 
@@ -75,23 +76,37 @@ test("kost: grøn kræver 30, gul hvis nogle falder ud under 30", () => {
   assert.equal(foodStats(steady, [], today).st, "ok");
 });
 
-test("træning: procent og at dagens først tæller når besvaret", () => {
-  const today = "2026-11-12"; // torsdag
-  const plan = { trainingPlan: { ro: [1, 3], bal: [2, 4, 6], mus: [1, 5] } };
-  const log = [];
-  for (let o = 1; o <= 6; o++) {
-    const d = addDays(today, -o), wd = weekday(d);
-    for (const [ex, days] of Object.entries(plan.trainingPlan)) if (days.includes(wd)) log.push({ day: d, exercise: ex, done: true });
-  }
-  log[0].done = false;
-  const t = trainStats(plan, log, today);
-  assert.equal(t.planned, log.length);
-  assert.equal(t.done, log.length - 1);
-  assert.equal(t.grid.bal[6].state, "pend"); // i dag torsdag: balance afventer
-  const t2 = trainStats(plan, [...log, { day: today, exercise: "bal", done: true }], today);
-  assert.equal(t2.planned, log.length + 1);
-  assert.equal(t2.grid.bal[6].state, "done");
-  assert.equal(t.st, t.pct > 80 ? "ok" : t.pct > 50 ? "warn" : "bad");
+test("træning: ugemål tæller antal gange, ikke dage; bagud kun for dage der er gået", () => {
+  // Ro mandag, onsdag, fredag. 2026-11-16 er mandag.
+  const plan = { trainingPlan: { ro: [1, 3, 5], bal: [], mus: [] } };
+  const mon = "2026-11-16", tue = "2026-11-17", wed = "2026-11-18", sun = "2026-11-22";
+  // Mandag: intet trænet endnu → ikke bagud (dagen er ikke gået)
+  let t = trainStats(plan, [], mon);
+  assert.equal(t.types.ro.goal, 3);
+  assert.equal(t.st, "ok");
+  assert.deepEqual(trainingStillDue(plan, [], mon), ["ro"]);
+  // Tirsdag uden træning mandag → bagud
+  t = trainStats(plan, [], tue);
+  assert.equal(t.st, "bad");
+  assert.deepEqual(t.behind, ["ro"]);
+  // Trænet tirsdag → tilbage på planen
+  const log = [{ day: tue, exercise: "ro", done: true }];
+  assert.equal(trainStats(plan, log, tue).st, "ok");
+  // Onsdag: 1 af 2 til og med i dag → stadig påmindelse, men ikke bagud
+  assert.equal(trainStats(plan, log, wed).st, "ok");
+  assert.deepEqual(trainingStillDue(plan, log, wed), ["ro"]);
+  // To gange samme dag tæller som to; tre gange → mål nået (guldstjerne)
+  const log3 = [...log, { day: wed, exercise: "ro", done: true }, { day: wed, exercise: "ro:2", done: true }];
+  t = trainStats(plan, log3, wed);
+  assert.equal(t.types.ro.done, 3);
+  assert.equal(t.types.ro.reached, true);
+  assert.deepEqual(trainingStillDue(plan, log3, wed), []);
+  // Nej-svar fra den gamle model tæller ikke
+  assert.equal(trainStats(plan, [{ day: mon, exercise: "ro", done: false }], tue).types.ro.done, 0);
+  // Søndag hører til samme uge; mandag efter starter forfra
+  assert.equal(weekStart(sun), mon);
+  assert.equal(trainStats(plan, log3, "2026-11-23").types.ro.done, 0);
+  assert.equal(exerciseType("ro:2"), "ro");
 });
 
 test("energi-læring: bruger historik og justerer efter for sene forslag", () => {

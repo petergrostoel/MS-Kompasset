@@ -183,3 +183,60 @@ export function remindersFor(dayKey, role, settings, memberSettings) {
 }
 
 export const tdot = (t) => t.replace(":", ".");
+
+// ------------------------------------------------------------
+// Træning: ugemål
+// ------------------------------------------------------------
+// Træningsplanen siger, hvor mange gange om ugen hver træningstype skal laves (antal dage i planen).
+// Det er ligegyldigt, hvilke dage hun faktisk træner. Ugen går fra mandag til søndag og nulstilles
+// søndag ved midnat. Hun er "bagud", hvis hun har trænet en type færre gange end antallet af planlagte
+// dage for typen, der allerede er gået (før i dag).
+//
+// Hver træning gemmes som en række i training_log med done = true. Kolonnen exercise er typen ("ro"),
+// og har hun lavet samme type flere gange samme dag, får de næste et løbenummer ("ro:2", "ro:3").
+// Gamle rækker med done = false (fra før ugemålene) tæller ikke.
+
+/** Træningstypen for en række i training_log ("ro:2" → "ro"). */
+export const exerciseType = (exercise) => String(exercise).split(":")[0];
+
+/** Position i ugen: mandag = 0 … søndag = 6. */
+export const weekPos = (wd) => (wd + 6) % 7;
+
+/** Mandagen i den uge, datoen hører til. */
+export function weekStart(dayKey) {
+  return addDays(dayKey, -weekPos(weekday(dayKey)));
+}
+
+/**
+ * Status for ugen, som dayKey ligger i.
+ * log: rækker fra training_log ({ day, exercise, done }).
+ * Returnerer pr. type: goal (gange pr. uge), done (gange trænet i ugen), dueBefore (planlagte dage før i dag),
+ * dueToday (planlagte dage til og med i dag), behind, reached.
+ */
+export function weekProgress(settings, log, dayKey) {
+  const s = withDefaults(settings);
+  const from = weekStart(dayKey), to = addDays(from, 6);
+  const pos = weekPos(weekday(dayKey));
+  const types = {};
+  for (const ex of Object.keys(EXERCISES)) {
+    const days = [...new Set(s.trainingPlan[ex] || [])];
+    const goal = days.length;
+    const done = log.filter((l) => l.done !== false && exerciseType(l.exercise) === ex && l.day >= from && l.day <= to).length;
+    const dueBefore = days.filter((d) => weekPos(d) < pos).length;
+    const dueToday = days.filter((d) => weekPos(d) <= pos).length;
+    types[ex] = { goal, done, dueBefore, dueToday, behind: done < dueBefore, reached: goal > 0 && done >= goal };
+  }
+  const list = Object.values(types);
+  return {
+    from, to, types,
+    behind: Object.keys(types).filter((k) => types[k].behind),
+    goal: list.reduce((a, t) => a + t.goal, 0),
+    done: list.reduce((a, t) => a + Math.min(t.done, t.goal), 0),
+  };
+}
+
+/** Træningstyper, der står i planen i dag, og som hun endnu ikke har nået (til og med i dag). */
+export function trainingStillDue(settings, log, dayKey) {
+  const p = weekProgress(settings, log, dayKey);
+  return trainingFor(dayKey, settings).filter((ex) => p.types[ex].done < p.types[ex].dueToday);
+}

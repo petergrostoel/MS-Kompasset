@@ -4,6 +4,7 @@ import { Store } from "./store.js";
 import { ACT, DRAIN, GAIN_START, LV, MOODS, CATS, PROT, BASE_FOODS } from "../supabase/functions/_shared/catalog.js";
 import {
   EXERCISES, withDefaults, withMemberDefaults, holidayName, isRestDay, fixedPausesFor, trainingFor, addDays, weekday, tdot,
+  exerciseType, weekPos, trainingStillDue,
 } from "../supabase/functions/_shared/calendar.js";
 import { foodStats, foodWindow, trainStats, predictMinutes, energyGuess, insights, lastEnergy, dur, hm, dayKeyLocal, nowHHMM, GOAL } from "./logic.js";
 import { registerSW, pushStatus, enablePush, refreshSubscription, disablePush, isStandalone } from "./push.js";
@@ -226,8 +227,8 @@ V.home = () => {
     <div class="row between"><div><span class="big">${f.total}</span><span class="muted"> / ${GOAL} forskellige</span></div><span class="small muted">sidste 7 dage</span></div>
     <div class="meter"><span style="width:${Math.min(100, (f.total / GOAL) * 100)}%"></span></div>
     <div class="small muted">Heraf ${f.by.leg} bælgfrugter og ${f.by.nut} nødder/kerner${f.drop.length ? ` · <b style="color:var(--ink)">${f.drop.length} falder ud i morgen</b>` : ""}</div></button>`;
-  html += `<button class="card status-card" data-go="training"><div class="head"><span class="ic">${ic("dumb")}</span><h2>Træning</h2>${pill(t.st)}</div>
-    <div class="row between"><div><span class="big">${t.pct} %</span><span class="muted"> af planen</span></div><span class="small muted">${t.done} af ${t.planned} gange · 7 dage</span></div></button>`;
+  html += `<button class="card status-card" data-go="training"><div class="head"><span class="ic">${ic("dumb")}</span><h2>Træning</h2>${trainPill(t)}</div>
+    ${weekCountsHTML(t, true)}${t.behind.length ? `<div class="small" style="color:var(--bad);font-weight:600">${behindText(t)}</div>` : ""}<div class="small muted">Denne uge · nulstilles søndag ved midnat</div></button>`;
   if (isP()) html += `<button class="linkrow" data-go="notes">${ic("note")}<span class="t">Notater og bekymringer</span><span class="small muted">${getDraft() ? "Kladde gemt" : ""}</span>${ic("chev")}</button>`;
   else html += `<button class="btn wide" data-go="food">${ic("leaf")} Registrér dagens mad</button>`;
   return html;
@@ -251,7 +252,7 @@ function timelineHTML(pickMode, picked) {
     const cls = pickMode ? " pick" + (picked === x.id ? " picked" : "") : "";
     const tag = pickMode ? "button" : "div";
     h += `<${tag} class="tl${cls}" ${pickMode ? `data-act="pickTl" data-id="${x.id}"` : ""}><span class="time">${hm(x.started_at)}</span><span class="rail"><span class="${A.k === "gain" ? "gain" : ""}"></span></span>
-      <span class="body"><span class="nm">${A.l}</span><span class="dur">${dur(Date.parse(x.ended_at) - Date.parse(x.started_at))}</span>${x.energy ? `<span class="echip" style="background:${lvColor(x.energy)}">${LV[x.energy]}</span>` : ""}</span></${tag}>`;
+      <span class="body"><span class="nm">${A.l}</span>${A.instant ? "" : `<span class="dur">${dur(Date.parse(x.ended_at) - Date.parse(x.started_at))}</span>`}${x.energy ? `<span class="echip" style="background:${lvColor(x.energy)}">${LV[x.energy]}</span>` : ""}</span></${tag}>`;
   }
   if (a && !pickMode) {
     const A = ACT[a.type] || { l: a.type };
@@ -390,23 +391,89 @@ function saveEval() {
   toast("Tak! Dagen er gemt.");
   go("home");
 }
+// Påmindelsen "Har du trænet i dag?": registrér en træning, udskyd eller spring over.
 function trainFlow() {
-  let ks = trainingFor(today(), D().household?.settings);
-  if (!ks.length) {
-    toast("Der er ingen træning planlagt i dag.");
-    return;
-  }
-  const log = D().training_log.filter((l) => l.day === today());
-  F.tr = { ks, ans: Object.fromEntries(log.map((l) => [l.exercise, l.done])) };
-  F.trDraw = () => openSheet(`<h2>Har du trænet i dag?</h2><p class="muted" style="margin:0">I dag står der: ${ks.map((k) => EXERCISES[k].toLowerCase()).join(" og ")}.</p>
-    ${ks.map((k) => `<div class="ex"><span class="nm">${EXERCISES[k]}</span><div class="row"><button class="toggle-done ${F.tr.ans[k] === true ? "on" : ""}" data-act="trAns" data-k="${k}" data-v="1">Ja</button><button class="toggle-done ${F.tr.ans[k] === false ? "on" : ""}" style="${F.tr.ans[k] === false ? "background:var(--bad);border-color:var(--bad)" : ""}" data-act="trAns" data-k="${k}" data-v="0">Nej</button></div></div>`).join("")}
-    <button class="btn wide" data-act="trSave" ${ks.every((k) => k in F.tr.ans) ? "" : "disabled"}>Gem</button><button class="btn ghost wide" data-act="trLater">Spørg mig igen om en time</button>`);
-  F.trDraw();
+  const due = trainingStillDue(D().household?.settings, D().training_log, today());
+  const ks = trainingFor(today(), D().household?.settings);
+  const t = tstats();
+  openSheet(`<h2>Har du trænet i dag?</h2>
+    <p class="muted" style="margin:0">${ks.length ? `I planen står der i dag: ${ks.map((k) => EXERCISES[k].toLowerCase()).join(" og ")}.` : "Der står ingen træning i planen i dag."}
+    ${due.length ? "" : " Du er på planen for ugen."}</p>
+    ${weekCountsHTML(t)}
+    <div class="eyebrow">Tryk på den træning, du har lavet</div>
+    <div class="tiles">${Object.keys(EXERCISES).map((k) => `<button class="tile gain" data-act="trAdd" data-k="${k}" data-day="${today()}">${EXERCISES[k]}</button>`).join("")}</div>
+    <div class="btnrow"><button class="btn ghost" data-act="trLater">Spørg igen om en time</button><button class="btn ghost" data-act="trSkip">Ikke i dag</button></div>`);
 }
+
+// Registrér en træning (når som helst, uafhængigt af planen).
+function trainAddFlow(day = today()) {
+  F.trDay = day;
+  const days = [0, 1, 2].map((o) => dk(o)).filter((k) => k >= weekStartOf(today()) || k === dk(0));
+  openSheet(`<h2>Registrér træning</h2><p class="muted" style="margin:0">Hvilken træning har du lavet?</p>
+    ${days.length > 1 ? `<div class="seg">${days.map((k) => `<button class="${k === day ? "sel" : ""}" data-act="trDay" data-day="${k}">${k === today() ? "I dag" : k === dk(1) ? "I går" : cap(WDL[weekday(k)])}</button>`).join("")}</div>` : ""}
+    <div class="tiles">${Object.keys(EXERCISES).map((k) => `<button class="tile gain" data-act="trAdd" data-k="${k}" data-day="${day}">${EXERCISES[k]}</button>`).join("")}</div>`);
+}
+
+const weekStartOf = (key) => addDays(key, -weekPos(weekday(key)));
+
+/** Gem en træning. Flere af samme type samme dag får løbenummer (ro, ro:2, ro:3 …). */
+function addTraining(ex, day) {
+  const rows = D().training_log.filter((l) => l.day === day);
+  let key = ex;
+  for (let n = 2; ; n++) {
+    const cur = rows.find((l) => l.exercise === key);
+    if (!cur || cur.done === false) break;
+    key = `${ex}:${n}`;
+  }
+  store.upsert("training_log", { day, exercise: key, done: true });
+  checkTrainingDone();
+}
+
 function worryFlow() {
   openSheet(`<h2>Dagens bekymringer</h2><p class="q" style="margin:0">Er der noget, der fylder i dag, som du vil skrive ned?</p>
     <button class="btn wide" data-act="worryWrite">Skriv notat</button>
     <div class="btnrow"><button class="btn ghost" data-act="worryLater">Udskyd en time</button><button class="btn ghost" data-act="noNote">Intet i dag</button></div>`);
+}
+
+// ---------- Morgentjek ----------
+// Første gang Ditte åbner appen på en dag, spørger den, hvordan hun havde det, da hun vågnede.
+// Svaret gemmes som en aktivitet af typen "vaagne" uden varighed, med energi 1–5.
+
+const MORNING_SKIP = "msk.morningSkip";
+let morningAskedThisOpen = false;
+
+function morningDone(day = today()) {
+  if (D().activities.some((a) => a.type === "vaagne" && a.started_at && dayKeyLocal(new Date(a.started_at)) === day)) return true;
+  try { return localStorage.getItem(MORNING_SKIP) === day; } catch { return false; }
+}
+
+/** Vis morgentjekket, hvis det ikke er besvaret i dag. Returnerer true, hvis det blev vist. */
+function maybeMorning() {
+  if (!isP() || !D().me || !D().household || morningAskedThisOpen || morningDone()) return false;
+  if (document.visibilityState !== "visible" || $("#app").hidden) return false;
+  morningAskedThisOpen = true;
+  morningFlow();
+  return true;
+}
+
+function morningFlow() {
+  F.morningDay = today();
+  openSheet(`<span class="eyebrow">Godmorgen</span><h2>Hvordan havde du det, da du vågnede?</h2>${scaleHTML("morning")}
+    <button class="btn ghost wide" data-act="morningSkip">Spring over i dag</button>`);
+}
+
+function saveMorning(v) {
+  const day = F.morningDay || today();
+  const at = iso(Date.now());
+  // Har hun allerede svaret i dag (fx på den anden telefon), rettes svaret i stedet for at lave et nyt.
+  const cur = D().activities.find((a) => a.type === "vaagne" && dayKeyLocal(new Date(a.started_at)) === day);
+  if (cur) store.upsert("activities", { ...cur, energy: v });
+  else store.upsert("activities", { type: "vaagne", origin: "manual", started_at: at, ended_at: at, energy: v, next_check_at: null, next_hint_at: null });
+  closeSheet();
+  toast(`Gemt: ${LV[v].toLowerCase()} da du vågnede`);
+  const pending = F.afterMorning;
+  F.afterMorning = null;
+  if (pending) setTimeout(() => handleOpen(pending), 300);
 }
 
 // ---------- Faste pauser ----------
@@ -547,34 +614,62 @@ function addFood(name) {
 // Træning
 // ============================================================
 
+const trainPill = (t) => `<span class="pill ${t.st}"><i></i>${t.st === "ok" ? "På planen" : "Bagud"}</span>`;
+
+function behindText(t) {
+  const parts = t.behind.map((k) => {
+    const x = t.types[k], n = x.dueBefore - x.done;
+    return `${EXERCISES[k].toLowerCase()} (${n} ${n === 1 ? "gang" : "gange"})`;
+  });
+  return `Bagud med ${parts.join(" og ")}`;
+}
+
+/** Ugens træninger stablet op pr. type, med guldstjerne når målet er nået. */
+function weekCountsHTML(t, compact = false) {
+  const ks = Object.keys(EXERCISES).filter((k) => t.types[k].goal > 0 || t.types[k].done > 0);
+  if (!ks.length) return `<p class="empty" style="margin:0">Der er ingen træning i planen.</p>`;
+  return `<div class="wk${compact ? " compact" : ""}">${ks.map((k) => {
+    const x = t.types[k];
+    const n = Math.max(x.goal, x.done);
+    const dots = Array.from({ length: n }, (_, i) => `<i class="${i < x.done ? (i < x.goal ? "on" : "on extra") : ""}"></i>`).join("");
+    return `<div class="wk-row${x.behind ? " behind" : ""}"><span class="nm">${EXERCISES[k]}</span><span class="dots">${dots}</span>
+      <span class="cnt">${x.done} / ${x.goal}</span><span class="star${x.reached ? " on" : ""}" ${x.reached ? 'title="Ugens mål er nået" aria-label="Ugens mål er nået"' : 'aria-hidden="true"'}>★</span></div>`;
+  }).join("")}</div>`;
+}
+
 V.training = () => {
   const t = tstats();
   const key = today();
-  const todays = trainingFor(key, D().household?.settings);
-  const log = Object.fromEntries(D().training_log.filter((l) => l.day === key).map((l) => [l.exercise, l.done]));
+  const from = t.from;
   let h = `<div class="page-title"><h1>Træning</h1></div>`;
-  h += `<div class="card"><div class="row between"><span class="eyebrow">I dag · ${WDL[weekday(key)]}</span></div>`;
-  if (!todays.length) h += `<p class="empty" style="margin:0">Ingen træning planlagt i dag.</p>`;
-  else h += todays.map((k) => `<div class="ex"><span class="nm">${EXERCISES[k]}</span>${isP()
-    ? `<button class="toggle-done ${log[k] ? "on" : "wait"}" data-act="trainToggle" data-k="${k}">${log[k] ? "Gjort ✓" : "Afventer · tryk når gjort"}</button>`
-    : `<span class="toggle-done ${log[k] ? "on" : "wait"}">${log[k] ? "Gjort ✓" : "Afventer"}</span>`}</div>`).join("");
-  h += `</div>`;
-  const days = [6, 5, 4, 3, 2, 1, 0];
-  h += `<div class="card"><div class="row between"><span class="eyebrow">Sidste 7 dage</span>${pill(t.st)}</div>
-    <div><span class="big">${t.pct} %</span> <span class="muted">${t.done} af ${t.planned} planlagte gange</span></div>
-    <div class="grid7"><span></span>${days.map((o) => `<span class="h">${o === 0 ? "i dag" : WD[weekday(dk(o))]}</span>`).join("")}
-    ${Object.keys(EXERCISES).map((k) => `<span class="small" style="font-weight:600">${EXERCISES[k]}</span>${t.grid[k].map((c) => `<span class="c"><span class="${c.state}"></span></span>`).join("")}`).join("")}</div>
-    <div class="legend"><span><i style="background:var(--ok)"></i>Gjort</span><span><i style="border:2px solid var(--bad)"></i>Sprunget over</span><span><i style="background:var(--line)"></i>Afventer (i dag)</span></div>
-    <div class="small muted">Over 80 % er grøn, over 50 % er gul, under er rød.</div></div>`;
+  if (isP()) h += `<button class="btn wide" data-act="trOpen">${ic("dumb")} Registrér træning</button>`;
+  h += `<div class="card"><div class="row between"><span class="eyebrow">Denne uge · ${dnum(from)}. ${MON[mnum(from) - 1]} – ${dnum(t.to)}. ${MON[mnum(t.to) - 1]}</span>${trainPill(t)}</div>
+    ${weekCountsHTML(t)}
+    ${t.behind.length ? `<div class="warnbox">${ic("warn", 18)}<span>${behindText(t)}. Du kan nå det igen ved at træne en af de næste dage.</span></div>` : ""}
+    <div class="small muted">Det er antallet af træninger i ugen, der tæller, ikke hvilke dage. Ugen nulstilles søndag ved midnat.</div></div>`;
+
+  // Ugeplanen: viser kun planen. Den ændrer sig ikke, når hun træner.
+  const days = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(from, i));
+  const plan = S().trainingPlan;
+  h += `<div class="card"><div class="eyebrow">Ugeplan</div>
+    <div class="grid7"><span></span>${days.map((k) => `<span class="h${k === key ? " today" : ""}">${k === key ? "i dag" : WD[weekday(k)]}</span>`).join("")}
+    ${Object.keys(EXERCISES).map((k) => `<span class="small" style="font-weight:600">${EXERCISES[k]}</span>${days.map((dkey) => `<span class="c${dkey === key ? " today" : ""}"><span class="${(plan[k] || []).includes(weekday(dkey)) ? "plan" : "none"}"></span></span>`).join("")}`).join("")}</div>
+    <div class="small muted">Prikkerne viser planen. Målet for ugen er antallet af dage i planen.</div></div>`;
+
+  // Ugens registreringer
+  const list = D().training_log.filter((l) => l.done !== false && l.day >= from && l.day <= t.to)
+    .sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : a.exercise.localeCompare(b.exercise)));
+  h += `<div class="card"><div class="eyebrow">Registreret denne uge</div>${list.length
+    ? list.map((l) => `<div class="ex"><span class="nm">${EXERCISES[exerciseType(l.exercise)] || esc(l.exercise)}</span><span class="small muted">${l.day === key ? "i dag" : l.day === dk(1) ? "i går" : WDL[weekday(l.day)]}</span>${isP() ? `<button class="iconbtn" data-act="trDel" data-day="${l.day}" data-ex="${esc(l.exercise)}" aria-label="Slet">✕</button>` : ""}</div>`).join("")
+    : '<p class="empty" style="margin:0">Ingen træning registreret endnu i denne uge.</p>'}</div>`;
   if (isP()) h += `<button class="linkrow" data-go="settings">${ic("dumb")}<span class="t">Ret træningsplan og påmindelse</span>${ic("chev")}</button>`;
-  else h += `<p class="info">Du får ikke påmindelser om træning. Kun ${esc(patientName())} markerer træning som gjort.</p>`;
+  else h += `<p class="info">Du får ikke påmindelser om træning. Kun ${esc(patientName())} registrerer træning.</p>`;
   return h;
 };
 
+/** Luk dagens træningspåmindelse, når hun har trænet nok til og med i dag. */
 function checkTrainingDone() {
-  const ks = trainingFor(today(), D().household?.settings);
-  const answered = new Set(D().training_log.filter((l) => l.day === today()).map((l) => l.exercise));
-  if (ks.length && ks.every((k) => answered.has(k)) && reminder("training")?.status !== "done") doneReminder("training");
+  if (!trainingStillDue(D().household?.settings, D().training_log, today()).length && reminder("training")?.status !== "done") doneReminder("training");
 }
 
 // ============================================================
@@ -696,7 +791,7 @@ V.settings = () => {
   }
   h += pushCard();
   if (isP()) {
-    h += `<div class="card"><div class="eyebrow">Træningsplan</div>${Object.keys(EXERCISES).map((k) => `<div><div style="font-weight:600;margin-bottom:6px">${EXERCISES[k]}</div><div class="wd">${ord.map((d) => `<button class="${(s.trainingPlan[k] || []).includes(d) ? "on" : ""}" data-act="planDay" data-k="${k}" data-d="${d}" aria-label="${WDL[d]}">${WD[d][0].toUpperCase()}</button>`).join("")}</div></div>`).join("")}</div>`;
+    h += `<div class="card"><div class="eyebrow">Træningsplan</div>${Object.keys(EXERCISES).map((k) => `<div><div style="font-weight:600;margin-bottom:6px">${EXERCISES[k]}</div><div class="wd">${ord.map((d) => `<button class="${(s.trainingPlan[k] || []).includes(d) ? "on" : ""}" data-act="planDay" data-k="${k}" data-d="${d}" aria-label="${WDL[d]}">${WD[d][0].toUpperCase()}</button>`).join("")}</div></div>`).join("")}<p class="small muted" style="margin:0">Antallet af dage er ugens mål for hver træning. Du kan træne de dage, det passer dig. Appen minder dig om at træne på dagene i planen, og viser at du er bagud, hvis du har trænet færre gange end planen til og med i går.</p></div>`;
     const hol = holidayName(today());
     const fx = (g, k, lab, id, def) => `<div style="display:flex;flex-direction:column;gap:8px"><div style="font-weight:600">${lab}</div>
       <div class="chips">${s[k].length ? [...s[k]].sort().map((t) => `<button class="chip on" data-act="rmFixed" data-g="${k}" data-t="${t}" aria-label="Fjern ${tdot(t)}">kl. ${tdot(t)}<span class="x">✕</span></button>`).join("") : '<span class="empty">Ingen faste pauser</span>'}</div>
@@ -759,6 +854,10 @@ document.addEventListener("click", async (ev) => {
       break;
     case "energy": {
       const v = +d.v;
+      if (d.ctx === "morning") {
+        saveMorning(v);
+        break;
+      }
       if (!a) {
         closeSheet();
         break;
@@ -870,26 +969,40 @@ document.addEventListener("click", async (ev) => {
       snoozeReminder("day_review", 60);
       toast(`Jeg spørger igen kl. ${later(60)}.`);
       break;
-    case "trAns": F.tr.ans[d.k] = d.v === "1"; F.trDraw(); break;
-    case "trSave":
-      for (const [ex, done] of Object.entries(F.tr.ans)) store.upsert("training_log", { day: today(), exercise: ex, done });
-      doneReminder("training");
+    case "morningSkip": {
+      try { localStorage.setItem(MORNING_SKIP, today()); } catch {}
       closeSheet();
-      toast("Træning gemt");
-      go("home");
+      const pending = F.afterMorning;
+      F.afterMorning = null;
+      if (pending) setTimeout(() => handleOpen(pending), 300);
       break;
+    }
+    case "trOpen": trainAddFlow(); break;
+    case "trDay": trainAddFlow(d.day); break;
+    case "trAdd": {
+      if (!EXERCISES[d.k]) break;
+      addTraining(d.k, d.day || today());
+      closeSheet();
+      const x = tstats().types[d.k];
+      toast(x.reached && x.done === x.goal ? `★ Flot! Ugens mål for ${EXERCISES[d.k].toLowerCase()} er nået` : `Gemt: ${EXERCISES[d.k]} · ${x.done} af ${x.goal} denne uge`);
+      go("training");
+      break;
+    }
+    case "trDel": {
+      const row = D().training_log.find((l) => l.day === d.day && l.exercise === d.ex);
+      if (row) store.remove("training_log", row);
+      toast("Træningen er slettet");
+      break;
+    }
     case "trLater":
       closeSheet();
       snoozeReminder("training", 60);
-      toast(`Jeg spørger igen kl. ${later(60)}.`);
+      toast(`Jeg spørger igen kl. ${later(60)}`);
       break;
-    case "trainToggle": {
-      const cur = D().training_log.find((l) => l.day === today() && l.exercise === d.k);
-      if (cur?.done) store.remove("training_log", cur);
-      else store.upsert("training_log", { day: today(), exercise: d.k, done: true });
-      checkTrainingDone();
+    case "trSkip":
+      closeSheet();
+      doneReminder("training");
       break;
-    }
     case "worryWrite":
       closeSheet();
       go("notes");
@@ -1049,6 +1162,7 @@ document.addEventListener("submit", async (ev) => {
 const asked = new Set();
 function tick() {
   if (!isP() || !D().me || document.visibilityState !== "visible") return;
+  if (!sheetOpen && maybeMorning()) return;
   const now = Date.now();
   // Fast pause
   const p = pendingFixed();
@@ -1085,6 +1199,13 @@ function handleOpen(info) {
   const n = info.kind || info.n;
   if (!n || !D().me) return;
   closeSheet();
+  // Morgentjekket kommer først. Bagefter vises det, notifikationen handlede om.
+  if (isP() && !morningDone()) {
+    F.afterMorning = info;
+    morningAskedThisOpen = true;
+    morningFlow();
+    return;
+  }
   if (n.startsWith("fixed:")) { go(isP() ? "home" : "home"); fixedFlow(); }
   else if (n === "training") { go("training"); trainFlow(); }
   else if (n === "day_review") { go("energy"); F.ev = null; evalFlow(); }
@@ -1218,6 +1339,7 @@ function enterApp() {
   }
   render();
   refreshPushState();
+  if (DEMO && !params.get("n")) setTimeout(() => { if (!sheetOpen) maybeMorning(); }, 300);
 }
 
 if (!DEMO) {
@@ -1230,6 +1352,7 @@ if (!DEMO) {
       store.sync().then(() => {
         enterApp();
         refreshSubscription(db);
+        if (!sheetOpen && !params.get("n")) maybeMorning();
       });
     } else if (event === "SIGNED_OUT" || event === "INITIAL_SESSION") {
       store.user = null;
@@ -1242,7 +1365,10 @@ if (!DEMO) {
   });
   window.addEventListener("online", () => store.sync());
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") store.sync();
+    if (document.visibilityState === "visible") {
+      morningAskedThisOpen = false;
+      store.sync().then(() => { if (!sheetOpen) maybeMorning(); });
+    }
   });
   setInterval(() => store.user && store.sync(), 30000);
 }
@@ -1289,8 +1415,13 @@ function seedDemo() {
   }));
   const pr = { 6: "fish", 5: "poultry", 4: "meat", 3: "fish", 2: "poultry", 1: "poultry" };
   for (const [o, k] of Object.entries(pr)) data.protein_days.push({ household_id: hh, day: dk(+o), fish: 0, meat: 0, poultry: 0, [k]: 1 });
-  const missed = { 2: "ro", 5: "bal" };
-  for (let o = 1; o <= 8; o++) for (const ex of trainingFor(dk(o), {})) data.training_log.push({ household_id: hh, day: dk(o), exercise: ex, done: missed[o] !== ex });
+  // Træning i denne uge: alt i planen før i dag er lavet, undtagen én romaskine (så hun er bagud)
+  const wkStart = addDays(today(), -((weekday(today()) + 6) % 7));
+  let skippedRo = false;
+  for (let o = 1; o <= 8; o++) for (const ex of trainingFor(dk(o), {})) {
+    if (ex === "ro" && dk(o) >= wkStart && !skippedRo) { skippedRo = true; continue; }
+    data.training_log.push({ household_id: hh, day: dk(o), exercise: ex, done: true });
+  }
   const notes = [
     [1, "Bekymret for arbejdsmødet på torsdag. Ved ikke om jeg har energi til en hel dag inde i København. Sov dårligt i nat."],
     [2, "Ikke så meget i dag. God tur i haven, og jeg fik hvilet efter frokost."],

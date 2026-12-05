@@ -18,6 +18,8 @@ export const ACT = {
   ga: { l: "Gå", k: "gain" },
   pause: { l: "Hjernepause", k: "gain", check: 15 }, // spørger efter 15 min om hun er færdig
   fast: { l: "Fast pause", k: "gain", hidden: true }, // startes kun fra påmindelsen
+  // Morgentjek: energien da hun vågnede. Gemmes som en aktivitet uden varighed (start = slut).
+  vaagne: { l: "Opvågning", k: "gain", hidden: true, instant: true },
 };
 
 export const DRAIN = Object.keys(ACT).filter((k) => ACT[k].k === "drain");
