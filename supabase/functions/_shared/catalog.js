@@ -7,6 +7,7 @@ export const ACT = {
   transport: { l: "Transport", k: "drain", def: 60 },
   rengoring: { l: "Husligt arbejde", k: "drain", def: 45 },
   shopping: { l: "Shopping", k: "drain", def: 45 },
+  traening: { l: "Træning", k: "drain", def: 60 },
   gaester: { l: "Få gæster", k: "drain", def: 90 },
   mange: { l: "Mange gæster", k: "drain", def: 50 },
   byen: { l: "I byen", k: "drain", def: 60 },
