@@ -4,7 +4,7 @@ import { Store } from "./store.js";
 import { ACT, DRAIN, GAIN_START, LV, MOODS, CATS, PROT, BASE_FOODS } from "../supabase/functions/_shared/catalog.js";
 import {
   EXERCISES, withDefaults, withMemberDefaults, holidayName, isRestDay, fixedPausesFor, trainingFor, addDays, weekday, tdot,
-  exerciseType, weekPos, trainingStillDue,
+  exerciseType, weekPos, trainingStillDue, weekHistory,
 } from "../supabase/functions/_shared/calendar.js";
 import { foodStats, foodWindow, trainStats, predictMinutes, energyGuess, insights, lastEnergy, dur, hm, dayKeyLocal, nowHHMM, GOAL } from "./logic.js";
 import { registerSW, pushStatus, enablePush, refreshSubscription, disablePush, isStandalone } from "./push.js";
@@ -664,8 +664,40 @@ V.training = () => {
     : '<p class="empty" style="margin:0">Ingen træning registreret endnu i denne uge.</p>'}</div>`;
   if (isP()) h += `<button class="linkrow" data-go="settings">${ic("dumb")}<span class="t">Ret træningsplan og påmindelse</span>${ic("chev")}</button>`;
   else h += `<p class="info">Du får ikke påmindelser om træning. Kun ${esc(patientName())} registrerer træning.</p>`;
+  if (isP()) h += trainHistoryHTML();
   return h;
 };
+
+/** Graf over de sidste 6 måneder: én streg pr. uge, op (grøn) = mere end ugens mål, ned (rød) = mindre. */
+function trainHistoryHTML() {
+  const log = D().training_log;
+  const firstLog = log.reduce((m, l) => (!m || l.day < m ? l.day : m), null);
+  const created = D().household?.created_at ? dayKeyLocal(new Date(D().household.created_at)) : null;
+  const start = [firstLog, created].filter(Boolean).sort()[0] || today();
+  const weeks = weekHistory(D().household?.settings, log, today(), 26, start);
+  const W = 320, H = 180, mid = H / 2, n = weeks.length, step = W / n, bw = step * 0.62;
+  const max = Math.max(3, ...weeks.map((w) => Math.abs(w.v ?? 0)));
+  const unit = (mid - 10) / max;
+  let grid = "", bars = "", labels = "";
+  weeks.forEach((w, i) => {
+    const x = (i * step + (step - bw) / 2).toFixed(1), op = w.cur ? ' opacity="0.4"' : "";
+    const tip = `<title>Uge fra ${dnum(w.from)}. ${MON[mnum(w.from) - 1]}: ${w.v == null ? "ingen data" : w.v === 0 ? "som aftalt" : `${w.v > 0 ? "+" : ""}${w.v}`}</title>`;
+    if (w.v > 0) bars += `<rect x="${x}" y="${(mid - w.v * unit).toFixed(1)}" width="${bw.toFixed(1)}" height="${(w.v * unit - 1).toFixed(1)}" rx="2" fill="var(--ok)"${op}>${tip}</rect>`;
+    else if (w.v < 0) bars += `<rect x="${x}" y="${mid + 1}" width="${bw.toFixed(1)}" height="${(-w.v * unit - 1).toFixed(1)}" rx="2" fill="var(--bad)"${op}>${tip}</rect>`;
+    else if (w.v === 0) bars += `<rect x="${x}" y="${mid - 2}" width="${bw.toFixed(1)}" height="4" rx="2" fill="var(--ink)"${op}>${tip}</rect>`;
+    const prev = i ? weeks[i - 1].from : null;
+    if (prev && mnum(prev) !== mnum(w.from)) {
+      grid += `<line x1="${(i * step).toFixed(1)}" x2="${(i * step).toFixed(1)}" y1="6" y2="${H - 6}" stroke="var(--line)" stroke-dasharray="2 3"/>`;
+      labels += `<text x="${(i * step + 3).toFixed(1)}" y="${H + 12}" font-size="11" fill="var(--muted)">${MON[mnum(w.from) - 1]}</text>`;
+    }
+  });
+  const ticks = [max, -max].map((k) => `<text x="${W + 6}" y="${(mid - k * unit + 4).toFixed(1)}" font-size="10" fill="var(--muted)">${k > 0 ? "+" : "−"}${Math.abs(k)}</text>`).join("");
+  return `<div class="card"><span class="eyebrow">De sidste 6 måneder</span>
+    <svg viewBox="0 0 ${W + 30} ${H + 16}" width="100%" style="display:block;overflow:visible" role="img" aria-label="Træning pr. uge de sidste 6 måneder i forhold til ugens mål">
+      ${grid}<line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="var(--ink)" stroke-width="1.2"/>
+      <text x="${W + 6}" y="${mid + 4}" font-size="10" fill="var(--ink)" font-weight="600">mål</text>${ticks}${bars}${labels}
+    </svg></div>`;
+}
 
 /** Luk dagens træningspåmindelse, når hun har trænet nok til og med i dag. */
 function checkTrainingDone() {
@@ -1422,6 +1454,23 @@ function seedDemo() {
     if (ex === "ro" && dk(o) >= wkStart && !skippedRo) { skippedRo = true; continue; }
     data.training_log.push({ household_id: hh, day: dk(o), exercise: ex, done: true });
   }
+  // Ældre træning til grafen over 6 måneder: nogle uger som planen, nogle med mere eller mindre
+  const extra = [0, 0, 1, 0, -1, 2, 0, 0, -2, 1, 1, 0, -3, -4, -2, 1, 2, 0, -1, 0, 1, 1, 0, 0, -1];
+  extra.forEach((x, i) => {
+    const mon = addDays(wkStart, -7 * (i + 1));
+    const rows = [];
+    for (let o = 0; o < 7; o++) for (const ex of trainingFor(addDays(mon, o), {})) rows.push(ex);
+    if (x < 0) rows.splice(0, -x);
+    else for (let j = 0; j < x; j++) rows.push("ro");
+    const seen = {};
+    rows.forEach((ex, j) => {
+      const day = addDays(mon, j % 7);
+      if (day >= dk(8)) return; // de seneste 8 dage er lagt ind ovenfor
+      const key = `${day}|${ex}`;
+      seen[key] = (seen[key] || 0) + 1;
+      data.training_log.push({ household_id: hh, day, exercise: seen[key] > 1 ? `${ex}:${seen[key]}` : ex, done: true });
+    });
+  });
   const notes = [
     [1, "Bekymret for arbejdsmødet på torsdag. Ved ikke om jeg har energi til en hel dag inde i København. Sov dårligt i nat."],
     [2, "Ikke så meget i dag. God tur i haven, og jeg fik hvilet efter frokost."],

@@ -240,3 +240,26 @@ export function trainingStillDue(settings, log, dayKey) {
   const p = weekProgress(settings, log, dayKey);
   return trainingFor(dayKey, settings).filter((ex) => p.types[ex].done < p.types[ex].dueToday);
 }
+
+/**
+ * Træning pr. uge til grafen på Træning-siden: de sidste `weeks` uger, ældste først.
+ * v = antal træninger i ugen minus ugens mål (alle typer lagt sammen, ekstra træninger tæller med).
+ * Ugen, der er i gang (cur), måles mod det, der stod i planen før i dag, så den ikke er rød midt i ugen.
+ * Uger før `startDay` (hvor appen blev taget i brug) får v = null og tegnes ikke.
+ * Bruger den nuværende plan for alle uger.
+ */
+export function weekHistory(settings, log, dayKey, weeks = 26, startDay = null) {
+  const cur = weekStart(dayKey);
+  const first = startDay ? weekStart(startDay) : null;
+  const out = [];
+  for (let i = weeks - 1; i >= 0; i--) {
+    const from = addDays(cur, -7 * i);
+    if (first && from < first) { out.push({ from, v: null, cur: false }); continue; }
+    const isCur = i === 0;
+    const p = weekProgress(settings, log, isCur ? dayKey : addDays(from, 6));
+    let done = 0, goal = 0;
+    for (const t of Object.values(p.types)) { done += t.done; goal += isCur ? t.dueBefore : t.goal; }
+    out.push({ from, v: done - goal, cur: isCur });
+  }
+  return out;
+}

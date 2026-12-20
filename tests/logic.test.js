@@ -129,3 +129,23 @@ test("energi-læring: bruger historik og justerer efter for sene forslag", () =>
   assert.equal(ins.enough, true);
   assert.equal(ins.types[0].type, "solo");
 });
+
+import { weekHistory } from "../supabase/functions/_shared/calendar.js";
+
+test("weekHistory: én værdi pr. uge, mere/mindre end ugens mål, igangværende uge mod planen før i dag", () => {
+  const settings = { trainingPlan: { ro: [1, 3], bal: [2], mus: [] } }; // mål 3 pr. uge
+  const log = [
+    // uge fra man 30. nov.: 4 træninger (+1)
+    { day: "2026-11-30", exercise: "ro" }, { day: "2026-12-01", exercise: "bal" }, { day: "2026-12-02", exercise: "ro" }, { day: "2026-12-02", exercise: "ro:2" },
+    // uge fra man 7. dec.: 1 træning (−2), én ikke-gennemført tæller ikke
+    { day: "2026-12-08", exercise: "bal" }, { day: "2026-12-09", exercise: "ro", done: false },
+    // uge fra man 14. dec.: præcis 3 (0)
+    { day: "2026-12-14", exercise: "ro" }, { day: "2026-12-15", exercise: "bal" }, { day: "2026-12-16", exercise: "ro" },
+    // denne uge (i dag ons 23. dec.): mandag ro lavet, tirsdag bal mangler → −1
+    { day: "2026-12-21", exercise: "ro" },
+  ];
+  const w = weekHistory(settings, log, "2026-12-23", 5, "2026-11-30");
+  assert.deepEqual(w.map((x) => x.from), ["2026-11-23", "2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21"]);
+  assert.deepEqual(w.map((x) => x.v), [null, 1, -2, 0, -1]);
+  assert.deepEqual(w.map((x) => x.cur), [false, false, false, false, true]);
+});
