@@ -4,7 +4,7 @@ import { Store } from "./store.js";
 import { ACT, DRAIN, GAIN_START, LV, MOODS, CATS, PROT, BASE_FOODS } from "../supabase/functions/_shared/catalog.js";
 import {
   EXERCISES, withDefaults, withMemberDefaults, holidayName, isRestDay, fixedPausesFor, trainingFor, addDays, weekday, tdot,
-  exerciseType, weekPos, trainingStillDue, weekHistory,
+  exerciseType, weekPos, trainingStillDue, weekHistory, withPlanChange,
 } from "../supabase/functions/_shared/calendar.js";
 import { foodStats, foodWindow, trainStats, predictMinutes, energyGuess, insights, lastEnergy, dur, hm, dayKeyLocal, nowHHMM, GOAL } from "./logic.js";
 import { registerSW, pushStatus, enablePush, refreshSubscription, disablePush, isStandalone } from "./push.js";
@@ -1104,7 +1104,7 @@ document.addEventListener("click", async (ev) => {
       const cur = plan[d.k] || [];
       const dd = +d.d;
       plan[d.k] = cur.includes(dd) ? cur.filter((x) => x !== dd) : [...cur, dd].sort();
-      store.setHouseholdSettings({ trainingPlan: plan });
+      store.setHouseholdSettings({ trainingPlan: plan, planHistory: withPlanChange(S(), plan, weekStartOf(today())) });
       break;
     }
     case "sw": store.setHouseholdSettings({ [d.k]: !S()[d.k] }); break;

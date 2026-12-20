@@ -149,3 +149,23 @@ test("weekHistory: én værdi pr. uge, mere/mindre end ugens mål, igangværende
   assert.deepEqual(w.map((x) => x.v), [null, 1, -2, 0, -1]);
   assert.deepEqual(w.map((x) => x.cur), [false, false, false, false, true]);
 });
+
+import { withPlanChange, planForWeek } from "../supabase/functions/_shared/calendar.js";
+
+test("weekHistory: hver uge måles mod den plan, der gjaldt i ugen", () => {
+  const old = { ro: [1, 3], bal: [2], mus: [] }; // 3 pr. uge
+  const neu = { ro: [1, 3, 5], bal: [2], mus: [] }; // 4 pr. uge
+  // Planen ændres onsdag 16. dec. (ugen fra 14. dec.), og igen samme uge (kun sidste ændring gælder)
+  let settings = { trainingPlan: old };
+  settings = { trainingPlan: { ...old, ro: [1] }, planHistory: withPlanChange(settings, { ...old, ro: [1] }, "2026-12-14") };
+  settings = { trainingPlan: neu, planHistory: withPlanChange(settings, neu, "2026-12-14") };
+  assert.equal(settings.planHistory.length, 2);
+  assert.deepEqual(planForWeek(settings, "2026-12-07"), old);
+  assert.deepEqual(planForWeek(settings, "2026-12-14"), neu);
+  const log = [
+    { day: "2026-12-07", exercise: "ro" }, { day: "2026-12-08", exercise: "bal" }, { day: "2026-12-09", exercise: "ro" }, // 3 = gammelt mål
+    { day: "2026-12-14", exercise: "ro" }, { day: "2026-12-15", exercise: "bal" }, { day: "2026-12-16", exercise: "ro" }, { day: "2026-12-18", exercise: "ro" }, // 4 = nyt mål
+  ];
+  const w = weekHistory(settings, log, "2026-12-21", 3, "2026-12-07");
+  assert.deepEqual(w.map((x) => x.v), [0, 0, 0]);
+});
