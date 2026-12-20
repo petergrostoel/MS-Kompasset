@@ -10,7 +10,7 @@ const TABLES = {
   food_entries: { key: ["household_id", "day", "item"], since: 30, dateCol: "day" },
   custom_foods: { key: ["household_id", "name"] },
   protein_days: { key: ["household_id", "day"], since: 30, dateCol: "day" },
-  training_log: { key: ["household_id", "day", "exercise"], since: 30, dateCol: "day" },
+  training_log: { key: ["household_id", "day", "exercise"], since: 190, dateCol: "day" },
   notes: { key: ["user_id", "day"] },
   reminders: { key: ["user_id", "kind", "day"], since: 2, dateCol: "day" },
 };
