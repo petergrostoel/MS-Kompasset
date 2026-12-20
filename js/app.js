@@ -4,7 +4,7 @@ import { Store } from "./store.js";
 import { ACT, DRAIN, GAIN_START, LV, MOODS, CATS, PROT, BASE_FOODS } from "../supabase/functions/_shared/catalog.js";
 import {
   EXERCISES, withDefaults, withMemberDefaults, holidayName, isRestDay, fixedPausesFor, trainingFor, addDays, weekday, tdot,
-  exerciseType, weekPos, trainingStillDue, weekHistory,
+  exerciseType, weekPos, trainingStillDue, weekHistory, withPlanChange,
 } from "../supabase/functions/_shared/calendar.js";
 import { foodStats, foodWindow, trainStats, predictMinutes, energyGuess, insights, lastEnergy, dur, hm, dayKeyLocal, nowHHMM, GOAL } from "./logic.js";
 import { registerSW, pushStatus, enablePush, refreshSubscription, disablePush, isStandalone } from "./push.js";
@@ -668,12 +668,16 @@ V.training = () => {
   return h;
 };
 
+/** Første uge, grafen viser (Peters ønske: ingen gamle uger). */
+const TRAIN_GRAPH_START = "2026-12-21";
+
 /** Graf over de sidste 6 måneder: én streg pr. uge, op (grøn) = mere end ugens mål, ned (rød) = mindre. */
 function trainHistoryHTML() {
   const log = D().training_log;
   const firstLog = log.reduce((m, l) => (!m || l.day < m ? l.day : m), null);
   const created = D().household?.created_at ? dayKeyLocal(new Date(D().household.created_at)) : null;
-  const start = [firstLog, created].filter(Boolean).sort()[0] || today();
+  const first = [firstLog, created].filter(Boolean).sort()[0] || today();
+  const start = DEMO || first > TRAIN_GRAPH_START ? first : TRAIN_GRAPH_START; // demo viser hele perioden
   const weeks = weekHistory(D().household?.settings, log, today(), 26, start);
   const W = 320, H = 180, mid = H / 2, n = weeks.length, step = W / n, bw = step * 0.62;
   const max = Math.max(3, ...weeks.map((w) => Math.abs(w.v ?? 0)));
@@ -692,6 +696,7 @@ function trainHistoryHTML() {
     }
   });
   const ticks = [max, -max].map((k) => `<text x="${W + 6}" y="${(mid - k * unit + 4).toFixed(1)}" font-size="10" fill="var(--muted)">${k > 0 ? "+" : "−"}${Math.abs(k)}</text>`).join("");
+  if (weeks.every((w) => w.v == null)) return `<div class="card"><span class="eyebrow">De sidste 6 måneder</span><p class="empty" style="margin:0">Grafen starter mandag ${dnum(start)}. ${MON[mnum(start) - 1]}.</p></div>`;
   return `<div class="card"><span class="eyebrow">De sidste 6 måneder</span>
     <svg viewBox="0 0 ${W + 30} ${H + 16}" width="100%" style="display:block;overflow:visible" role="img" aria-label="Træning pr. uge de sidste 6 måneder i forhold til ugens mål">
       ${grid}<line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="var(--ink)" stroke-width="1.2"/>
@@ -1104,7 +1109,7 @@ document.addEventListener("click", async (ev) => {
       const cur = plan[d.k] || [];
       const dd = +d.d;
       plan[d.k] = cur.includes(dd) ? cur.filter((x) => x !== dd) : [...cur, dd].sort();
-      store.setHouseholdSettings({ trainingPlan: plan });
+      store.setHouseholdSettings({ trainingPlan: plan, planHistory: withPlanChange(S(), plan, weekStartOf(today())) });
       break;
     }
     case "sw": store.setHouseholdSettings({ [d.k]: !S()[d.k] }); break;

@@ -246,7 +246,7 @@ export function trainingStillDue(settings, log, dayKey) {
  * v = antal træninger i ugen minus ugens mål (alle typer lagt sammen, ekstra træninger tæller med).
  * Ugen, der er i gang (cur), måles mod det, der stod i planen før i dag, så den ikke er rød midt i ugen.
  * Uger før `startDay` (hvor appen blev taget i brug) får v = null og tegnes ikke.
- * Bruger den nuværende plan for alle uger.
+ * Hver uge måles mod den plan, der gjaldt i den uge (se planForWeek).
  */
 export function weekHistory(settings, log, dayKey, weeks = 26, startDay = null) {
   const cur = weekStart(dayKey);
@@ -256,10 +256,32 @@ export function weekHistory(settings, log, dayKey, weeks = 26, startDay = null) 
     const from = addDays(cur, -7 * i);
     if (first && from < first) { out.push({ from, v: null, cur: false }); continue; }
     const isCur = i === 0;
-    const p = weekProgress(settings, log, isCur ? dayKey : addDays(from, 6));
+    const p = weekProgress(settingsForWeek(settings, from), log, isCur ? dayKey : addDays(from, 6));
     let done = 0, goal = 0;
     for (const t of Object.values(p.types)) { done += t.done; goal += isCur ? t.dueBefore : t.goal; }
     out.push({ from, v: done - goal, cur: isCur });
   }
   return out;
+}
+
+/**
+ * Træningsplanen, der gjaldt i ugen, der starter mandag `monday`.
+ * settings.planHistory = [{ from, plan }], ældste først; from er mandagen i ugen, hvor planen blev ændret
+ * ("" = planen fra før den første ændring). Den seneste ændring i en uge gælder for hele ugen,
+ * ligesom ugekortet. Uden historik: den nuværende plan.
+ */
+export function planForWeek(settings, monday) {
+  const s = withDefaults(settings);
+  let plan = s.trainingPlan;
+  for (const h of Array.isArray(s.planHistory) ? s.planHistory : []) if (h.from <= monday) plan = h.plan;
+  return plan;
+}
+
+const settingsForWeek = (settings, monday) => ({ ...(settings || {}), trainingPlan: planForWeek(settings, monday) });
+
+/** Planhistorik efter at planen er ændret til newPlan i ugen, der starter `monday`. */
+export function withPlanChange(settings, newPlan, monday) {
+  const s = withDefaults(settings);
+  const hist = Array.isArray(s.planHistory) && s.planHistory.length ? s.planHistory : [{ from: "", plan: s.trainingPlan }];
+  return [...hist.filter((h) => h.from < monday), { from: monday, plan: newPlan }];
 }
